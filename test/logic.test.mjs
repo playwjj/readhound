@@ -397,6 +397,19 @@ test("parseStory: first line title, markdown and 《》 stripped", () => {
   assert.equal(st.body.split("\n")[0], "第一段。");
 });
 
+test("parseStory: JSON-shaped replies leave no braces or keys in the text", () => {
+  const arr = parseStory('```json\n{\n"title": "《后羿射日》",\n"paragraphs": [\n"第一段。",\n"“开心！”我说。",\n"第三段。",\n"第四段。"\n]\n}\n```');
+  assert.equal(arr.title, "后羿射日");
+  assert.deepEqual(arr.body.split("\n"), ["第一段。", "“开心！”我说。", "第三段。", "第四段。"]);
+  const str = parseStory('{"标题": "夸父逐日", "正文": "第一段。\\n\\n第二段。\\n第三段。\\n第四段。"}');
+  assert.equal(str.title, "夸父逐日");
+  assert.equal(str.body, "第一段。\n第二段。\n第三段。\n第四段。");
+  // cut off by the token limit: not valid JSON, still no syntax left
+  const cut = parseStory('{\n"title": "女娲补天",\n"body": [\n"第一段。",\n"第二段。",\n"第三段。",\n"第四段');
+  assert.equal(cut.title, "女娲补天");
+  assert.deepEqual(cut.body.split("\n"), ["第一段。", "第二段。", "第三段。", "第四段"]);
+});
+
 test("isQuotaError recognises the Workers AI daily allocation error", () => {
   assert.ok(isQuotaError(new Error("4006: you have used up your daily free allocation of 10,000 neurons")));
   assert.ok(!isQuotaError(new Error("5028: model deprecated")));

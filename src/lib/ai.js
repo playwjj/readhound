@@ -436,7 +436,7 @@ export function retellClassicPrompt(spec) {
 - 用字尽量简单，以小学一、二年级学过的常用字为主，不用生僻字；
 - 必须自然地用上这些字，每个至少出现两次：${spec.targets.join("、") || "（无）"}；
 - 内容积极健康，没有暴力和恐怖的细节。
-输出格式：第一行是标题《${spec.retell}》，从第二行起是正文，每段一行。不要输出任何其他说明。`;
+输出格式：第一行是标题《${spec.retell}》，从第二行起是正文，每段一行，纯文本，不要用 JSON 或代码块。不要输出任何其他说明。`;
 }
 
 export function storyPrompt(spec) {
@@ -453,21 +453,55 @@ ${spec.theme ? `主题：${spec.theme}。` : ""}
 - 必须自然地用上这些字，每个至少出现两次：${spec.targets.join("、") || "（无）"}；
 - ${FOCUS_HINT[spec.focus] || "情节有起伏，有趣味"}；
 - 内容积极健康，没有暴力和恐怖情节。
-输出格式：第一行是标题（10 字以内），从第二行起是正文，每段一行。不要输出任何其他说明。`;
+输出格式：第一行是标题（10 字以内），从第二行起是正文，每段一行，纯文本，不要用 JSON 或代码块。不要输出任何其他说明。`;
 }
 
 export function rewritePrompt(title, body, hardChars, len) {
   return `下面这篇给四年级孩子的故事里，有些字孩子还不认识：${hardChars.join("、")}。
 请改写这些地方，换成更简单的说法（意思不变），其余内容尽量保留。${len < 600 ? "正文太短，请补充到 600–800 字。" : len > 900 ? "正文太长，请删减到 600–800 字。" : "正文保持 600–800 字。"}
-输出格式同原文：第一行标题，从第二行起是正文，每段一行，不要其他说明。
+输出格式同原文：第一行标题，从第二行起是正文，每段一行，纯文本，不要用 JSON 或代码块，不要其他说明。
 
 ${title}
 ${body}`;
 }
 
+const STORY_TITLE_KEYS = ["title", "标题", "题目", "name"];
+const STORY_BODY_KEYS = ["body", "content", "paragraphs", "text", "story", "正文", "内容", "段落"];
+
+/** {title, body|content|正文…: string | string[]} → "title\nbody"; null when it is not that shape. */
+function storyFromJSON(o) {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+  const pick = (keys) => keys.map((k) => o[k]).find((v) => v != null);
+  let body = pick(STORY_BODY_KEYS);
+  if (Array.isArray(body)) body = body.map((p) => (typeof p === "string" ? p : p?.text ?? p?.content ?? "")).join("\n");
+  if (typeof body !== "string" || !body.trim()) return null;
+  const title = String(pick(STORY_TITLE_KEYS) ?? "").trim();
+  return title ? `${title}\n${body}` : body;
+}
+
+/**
+ * Models sometimes answer the plain-text story prompt with JSON
+ * ({"title":…,"body":[…]}), so braces and keys ended up as paragraphs.
+ * Parse it; if it is cut off (token limit), strip the JSON syntax line by line.
+ */
+function unJSONStory(text) {
+  const s = String(text).replace(/```(?:json)?/g, "").trim();
+  if (!/^[[{]/.test(s)) return text;
+  try {
+    const got = storyFromJSON(extractJSON(s));
+    if (got) return got;
+  } catch { /* truncated: fall through */ }
+  return s
+    .replace(/\\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim().replace(/^"[^"]{1,20}"\s*:\s*/, "").replace(/[[{\]}]+\s*,?$/, "").replace(/,$/, "").replace(/^"|"$/g, "").trim())
+    .filter((l) => l && !/^[[\]{},]+$/.test(l))
+    .join("\n");
+}
+
 /** First line = title; the rest = body (paragraphs, normalised). */
 export function parseStory(text) {
-  const lines = normalise(String(text).replace(/^#+\s*/gm, "").replace(/\*\*/g, "")).split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = normalise(unJSONStory(text).replace(/^#+\s*/gm, "").replace(/\*\*/g, "")).split("\n").map((l) => l.trim()).filter(Boolean);
   if (lines.length < 4) throw new Error("story too short");
   const title = lines[0].replace(/^《|》$|^标题[:：]\s*/g, "").slice(0, 20);
   return { title, body: lines.slice(1).join("\n") };
